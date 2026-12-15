@@ -3,8 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const coupons = require('./lib/coupons');
+const config = require('./config');
 const invoice = require('./lib/invoice');
 const pricing = require('./lib/pricing');
+const reports = require('./lib/reports');
 
 // All fixtures are in memory. These tests deliberately do not load lib/store or data/db.json.
 function mixedCart() {
@@ -85,6 +87,34 @@ test('FIXED BEHAVIOUR: invoice uses the checkout SAVE10 cap and post-discount GS
   assert.equal(figures.tax, checkout.tax);
   assert.equal(figures.total, checkout.total);
   assert.equal(figures.rows[0].lineTax, checkout.lines[0].tax);
+});
+
+test('FIXED BEHAVIOUR: historical invoice keeps its checkout amounts after coupon rules change', () => {
+  const items = [
+    { id: 3, sku: 'TEA-BULK', name: 'Bulk tea', hsn: '0902', price: 2000, qty: 1 }
+  ];
+  const checkout = pricing.computeTotals(items, 'SAVE10');
+  const order = invoiceOrder(items, 'SAVE10', checkout);
+  const originalActive = config.coupons.SAVE10.active;
+
+  config.coupons.SAVE10.active = false;
+  try {
+    const figures = invoice.computeInvoiceFigures(order);
+    const html = invoice.render(order);
+    const reconciliation = reports.getGstReconciliation({ orders: [order] });
+
+    assert.equal(figures.subtotal, checkout.subtotal);
+    assert.equal(figures.discount, checkout.discount);
+    assert.equal(figures.tax, checkout.tax);
+    assert.equal(figures.total, checkout.total);
+    assert.equal(figures.rows[0].lineTax, checkout.lines[0].tax);
+    assert.match(html, /Coupon Discount \(SAVE10\)<\/td><td class="r"[^>]*>-₹150\.00/);
+    assert.match(html, /Invoice Total<\/td><td class="r">₹2183\.00/);
+    assert.doesNotMatch(html, /Accountant Reconciliation Notice/);
+    assert.equal(reconciliation.mismatchCount, 0);
+  } finally {
+    config.coupons.SAVE10.active = originalActive;
+  }
 });
 
 test('FIXED BEHAVIOUR: invoice uses shared coupon validation below the checkout minimum', () => {
